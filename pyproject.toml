@@ -1,0 +1,32 @@
+[project]
+name = "ledger"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+  "pyspark==3.5.*",
+  "delta-spark==3.2.*",
+  "dagster",
+  "dagster-webserver",
+  "dbt-core",
+  "pyyaml",
+  "pydantic>=2",
+  "faker",
+  "pandas",
+  "pyarrow",
+  "typer",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[project.scripts]
+ledger = "ledger.cli:app"

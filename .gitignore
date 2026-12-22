@@ -1,0 +1,49 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Project data (generated, reproducible with `ledger generate`)
+data/
+
+# Spark / Delta local artifacts
+spark-warehouse/
+metastore_db/
+derby.log
+*.crc
+.ivy2/
+
+# Dagster
+.dagster/
+dagster_home/
+storage/
+history/
+logs/
+
+# dbt (when added)
+target/
+dbt_packages/
+profiles.yml
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+
+# macOS and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp

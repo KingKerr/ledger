@@ -1,0 +1,14 @@
+services:
+  dagster:
+    build: .
+    command: dagster dev -h 0.0.0.0 -p 3000 -m ledger.definitions
+    ports: ["3000:3000"]
+    volumes: [".:/app"]
+    environment:
+      LEDGER_DATA_DIR: /app/data
+  dev:
+    build: .
+    command: sleep infinity
+    volumes: [".:/app"]
+    environment:
+      LEDGER_DATA_DIR: /app/data
