@@ -3,7 +3,7 @@ version: 1
 freshness_hours: 48
 primary_key: [event_id]
 columns:
-  event_id: {type: string, nullable: false, pattern: '^(E|ORPH)\d+(-[RC])?$'}
+  event_id: {type: string, nullable: false, pattern: '^(E|ORPH)\d+(-[RC])*$'}
   emp_id: {type: string, nullable: false, pattern: '^EMP\d{5}$'}
   event_type: {type: string, nullable: false, allowed: [HIRE, PROMOTION, MERIT, CORRECTION]}
   effective_date: {type: date, nullable: false}
