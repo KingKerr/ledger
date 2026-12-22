@@ -1,13 +1,5 @@
-from dagster import Definitions, asset
+from dagster import Definitions
 
-from ledger.spark import data_dir, get_spark
+from ledger.assets import bronze_ats, bronze_comp, bronze_hris
 
-
-@asset
-def smoke_table() -> None:
-    spark = get_spark()
-    df = spark.createDataFrame([(1, "ok")], ["id", "status"])
-    df.write.format("delta").mode("overwrite").save(f"{data_dir()}/smoke")
-
-
-defs = Definitions(assets=[smoke_table])
+defs = Definitions(assets=[bronze_hris, bronze_comp, bronze_ats])

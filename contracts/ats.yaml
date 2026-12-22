@@ -1,0 +1,16 @@
+source: ats
+version: 1
+freshness_hours: 48
+primary_key: [app_id]
+columns:
+  app_id: {type: string, nullable: false, pattern: '^APP\d+$'}
+  req_id: {type: string, nullable: false, pattern: '^REQ\d+$'}
+  candidate_name: {type: string, nullable: false}
+  candidate_email: {type: string, nullable: false, pattern: '^[^@\s]+@[^@\s]+$'}
+  applied_date: {type: date, nullable: false}
+  offer_date: {type: date}
+  status: {type: string, nullable: false, allowed: [hired, rejected]}
+  hired_emp_id: {type: string, pattern: '^EMP\d{5}$'}
+rules:
+  - name: hired_has_employee
+    expr: "status != 'hired' OR hired_emp_id IS NOT NULL"

@@ -1,0 +1,20 @@
+source: hris
+version: 1
+freshness_hours: 48
+primary_key: [event_id]
+columns:
+  event_id: {type: string, nullable: false, pattern: '^E\d+(-[RC])?$'}
+  emp_id: {type: string, nullable: false, pattern: '^EMP\d{5}$'}
+  event_type: {type: string, nullable: false, allowed: [HIRE, PROMOTION, TERMINATION]}
+  effective_date: {type: date, nullable: false}
+  recorded_date: {type: date, nullable: false}
+  full_name: {type: string}
+  dept: {type: string}
+  level: {type: int, min: 1, max: 7}
+  worker_type: {type: string, allowed: [employee, contractor]}
+  country: {type: string}
+rules:
+  - name: recorded_not_before_effective
+    expr: "to_date(recorded_date) >= to_date(effective_date)"
+  - name: hire_has_required_fields
+    expr: "event_type != 'HIRE' OR (dept IS NOT NULL AND level IS NOT NULL AND worker_type IS NOT NULL)"
