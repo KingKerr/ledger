@@ -5,6 +5,7 @@ from dagster import MaterializeResult, asset
 from ledger.bronze import ingest_pending
 from ledger.spark import data_dir, get_spark
 from ledger.silver import build_comp_history, build_employment_history
+from ledger.gold import build_gold
 
 def _run(source: str) -> MaterializeResult:
     root = Path(data_dir())
@@ -39,3 +40,7 @@ def silver_employment_history() -> MaterializeResult:
 @asset(group_name="silver", deps=[bronze_comp, bronze_hris])
 def silver_comp_history() -> MaterializeResult:
     return MaterializeResult(metadata=build_comp_history(get_spark(), Path(data_dir()) / "lakehouse"))
+
+@asset(group_name="gold", deps=[silver_employment_history, bronze_ats])
+def gold_metrics() -> MaterializeResult:
+    return MaterializeResult(metadata=build_gold(get_spark(), Path(data_dir()) / "lakehouse"))

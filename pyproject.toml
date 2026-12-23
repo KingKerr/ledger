@@ -5,6 +5,7 @@ requires-python = ">=3.11"
 dependencies = [
   "pyspark==3.5.*",
   "delta-spark==3.2.*",
+  "setuptools",
   "dagster",
   "dagster-webserver",
   "dbt-core",

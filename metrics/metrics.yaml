@@ -1,0 +1,29 @@
+headcount:
+  current_version: 2
+  versions:
+    1:
+      description: Active workers at month end, employees and contractors
+      include_contractors: true
+    2:
+      description: Active employees at month end, contractors excluded
+      include_contractors: false
+
+attrition_rate:
+  current_version: 2
+  versions:
+    1:
+      description: Employee terminations in month divided by month-end headcount
+      denominator: end
+    2:
+      description: Employee terminations in month divided by average of start and end headcount
+      denominator: average
+
+time_to_hire_days:
+  current_version: 2
+  versions:
+    1:
+      description: Mean days from application to offer, by month of start date
+      end_event: offer
+    2:
+      description: Mean days from application to start date, by month of start date
+      end_event: start

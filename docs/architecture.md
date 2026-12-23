@@ -37,7 +37,7 @@ flowchart LR
 | Bronze | Raw string columns plus `_batch_id`, `_source_file`, `_ingested_at`; append-only | Built |
 | Quarantine | Rows that failed contract checks, with `_reason` | Built |
 | Silver | Typed, deduplicated, bitemporal history tables and a rejects table | Built |
-| Gold | Versioned metric definitions (headcount, attrition, time-to-hire) | Planned |
+| Gold | Versioned metric definitions (headcount, attrition, time-to-hire) | Built |
 | Quality and recovery | Dagster asset checks, backfills, failure runbook | Planned |
 | Chaos harness | Failure injectors and a caught-vs-missed scorecard | Planned |
 | Security | Roles, column masking, row filters, audit log, red-team suite | Planned |

@@ -7,6 +7,7 @@ from ledger.bronze import ingest_pending, land_batches
 from ledger.generator import generate as _generate
 from ledger.silver import build_silver, headcount_as_of, restatement
 from ledger.spark import data_dir, get_spark
+from ledger.gold import build_gold
 
 app = typer.Typer(help="Ledger CLI", no_args_is_help=True)
 
@@ -62,6 +63,21 @@ def restate(valid: str = typer.Option(...), known_a: str = typer.Option(...),
             known_b: str = typer.Option(...)):
     """Compare what we believed about VALID on two different knowledge dates."""
     _echo(restatement(get_spark(), _root() / "lakehouse", valid, known_a, known_b))
+
+@app.command()
+def gold():
+    """Build gold metrics from silver and bronze."""
+    _echo(build_gold(get_spark(), _root() / "lakehouse"))
+
+
+@app.command()
+def metric(name: str, basis: str = "latest", dept: str = "ALL", last: int = 6):
+    """Show recent values of a metric, one column per definition version."""
+    df = get_spark().read.format("delta").load(str(_root() / "lakehouse/gold/metrics_monthly"))
+    pdf = (df.where(f"metric = '{name}' AND basis = '{basis}' AND dept = '{dept}'")
+             .select("month_end", "metric_version", "value").toPandas())
+    wide = pdf.pivot(index="month_end", columns="metric_version", values="value").sort_index()
+    typer.echo(wide.tail(last).round(4).to_string())
 
 
 @app.command()
