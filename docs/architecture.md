@@ -38,7 +38,7 @@ flowchart LR
 | Quarantine | Rows that failed contract checks, with `_reason` | Built |
 | Silver | Typed, deduplicated, bitemporal history tables and a rejects table | Built |
 | Gold | Versioned metric definitions (headcount, attrition, time-to-hire) | Built |
-| Quality and recovery | Dagster asset checks, backfills, failure runbook | Planned |
+| Quality and recovery | Dagster asset checks, backfills, failure runbook | Built |
 | Chaos harness | Failure injectors and a caught-vs-missed scorecard | Planned |
 | Security | Roles, column masking, row filters, audit log, red-team suite | Planned |
 | AI layer | Discrepancy tracer, lineage Q&A | Planned |

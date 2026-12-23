@@ -1,13 +1,16 @@
 import json
 from pathlib import Path
-
+from typing import Optional 
 import typer
-
+from delta import DeltaTable
+from pyspark.sql import functions as F
 from ledger.bronze import ingest_pending, land_batches
 from ledger.generator import generate as _generate
 from ledger.silver import build_silver, headcount_as_of, restatement
 from ledger.spark import data_dir, get_spark
 from ledger.gold import build_gold
+from ledger.bronze import purge_batch
+from ledger.quality import run_all
 
 app = typer.Typer(help="Ledger CLI", no_args_is_help=True)
 
@@ -33,15 +36,59 @@ def land():
 
 
 @app.command()
-def ingest(source: str):
-    """Ingest pending landing batches (hris, comp, or ats) into bronze."""
-    res = ingest_pending(get_spark(), source, _root() / "landing", _root() / "lakehouse")
+def ingest(source: str, month: Optional[list[str]] = typer.Option(None, "--month"),
+           force: bool = False):
+    """Ingest pending landing batches. Use --month YYYY-MM (repeatable) and --force to reprocess."""
+    res = ingest_pending(get_spark(), source, _root() / "landing", _root() / "lakehouse",
+                         months=month or None, force=force)
     _echo({"batches": len(res),
            "ingested": sum(r["status"] == "ingested" for r in res),
            "skipped": sum(r["status"] == "skipped" for r in res),
            "rejected": sum(r["status"] == "rejected" for r in res),
            "rows_valid": sum(r["rows_valid"] for r in res),
            "rows_quarantined": sum(r["rows_quarantined"] for r in res)})
+    if any(r["status"] == "rejected" for r in res):
+        raise typer.Exit(1)
+
+
+@app.command()
+def check():
+    """Run every data-quality check. Exit code 1 if any ERROR-level check fails."""
+    outcomes = run_all(get_spark(), _root() / "lakehouse")
+    for o in outcomes:
+        status = "PASS" if o.passed else o.severity
+        typer.echo(f"{status:5} {o.name:40} {o.metadata}")
+    if any(not o.passed and o.severity == "ERROR" for o in outcomes):
+        raise typer.Exit(1)
+
+
+@app.command()
+def batches(source: str, last: int = 10):
+    """Show recent ingest-log entries for a source."""
+    df = get_spark().read.format("delta").load(str(_root() / "lakehouse/ops/ingest_log"))
+    (df.where(f"source = '{source}'").orderBy(F.col("ingested_at").desc())
+       .select("batch_id", "file", "status", "rows_in", "rows_quarantined", "warnings")
+       .show(last, truncate=False))
+
+
+@app.command()
+def purge(source: str, batch_id: str):
+    """Remove one batch's rows from bronze and quarantine, and log it as purged."""
+    _echo(purge_batch(get_spark(), _root() / "lakehouse", source, batch_id))
+
+
+@app.command("table-history")
+def table_history(layer: str, name: str, limit: int = 10):
+    """Show Delta versions for a table, for example: table-history gold metrics_monthly."""
+    dt = DeltaTable.forPath(get_spark(), str(_root() / "lakehouse" / layer / name))
+    dt.history(limit).select("version", "timestamp", "operation").show(truncate=False)
+
+
+@app.command()
+def restore(layer: str, name: str, version: int = typer.Option(...)):
+    """Roll a table back to an earlier Delta version."""
+    DeltaTable.forPath(get_spark(), str(_root() / "lakehouse" / layer / name)).restoreToVersion(version)
+    typer.echo(f"restored {layer}/{name} to version {version}")
 
 
 @app.command()
