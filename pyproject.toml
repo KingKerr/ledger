@@ -28,6 +28,8 @@ line-length = 100
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: long-running integration tests (run with: pytest -m slow)"]
+addopts = "-m 'not slow'"
 
 [project.scripts]
 ledger = "ledger.cli:app"

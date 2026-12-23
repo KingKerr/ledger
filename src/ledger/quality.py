@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 from pyspark.sql import SparkSession, Window
 from pyspark.sql import functions as F
-
+from delta import DeltaTable
 from ledger.contract import load_contract
 from ledger.gold import _points, headcount_frame, month_ends
 from ledger.silver import _read
@@ -23,14 +23,52 @@ class Outcome:
     metadata: dict = field(default_factory=dict)
 
 
-def check_quarantine_rate(spark, lake, source, warn=0.01, error=0.05) -> Outcome:
-    good = _read(spark, lake, "bronze", source).count()
-    bad = _read(spark, lake, "quarantine", source).count()
-    rate = bad / (good + bad) if good + bad else 0.0
-    return Outcome(f"{source}_quarantine_rate", rate <= warn,
-                   "ERROR" if rate > error else "WARN",
-                   {"rows_valid": good, "rows_quarantined": bad, "rate": round(rate, 4)})
+def _batches(spark, lake, source) -> pd.DataFrame:
+    cols = ["batch_id", "file", "rows_in", "rows_quarantined", "ingested_at"]
+    p = str(Path(lake) / "ops" / "ingest_log")
+    if not DeltaTable.isDeltaTable(spark, p):
+        return pd.DataFrame(columns=cols)
+    w = Window.partitionBy("batch_id").orderBy(F.col("ingested_at").desc())
+    latest = (spark.read.format("delta").load(p).where(F.col("source") == source)
+              .withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
+              .where("status = 'ingested'"))
+    return latest.select(*cols).toPandas().sort_values("ingested_at").reset_index(drop=True)
 
+
+def check_quarantine_rate(spark, lake, source, warn=0.01, error=0.05, recent=3) -> Outcome:
+    name = f"{source}_quarantine_rate"
+    b = _batches(spark, lake, source)
+    if b.empty:
+        return Outcome(name, True, "ERROR", {"batches_considered": 0})
+    b = b.tail(recent).copy()
+    b["rate"] = b["rows_quarantined"].astype(float) / b["rows_in"].astype(float).clip(lower=1)
+    worst = b.loc[b["rate"].idxmax()]
+    rate = float(worst["rate"])
+    return Outcome(name, rate <= warn, "ERROR" if rate > error else "WARN",
+                   {"worst_batch_file": str(worst["file"]), "worst_batch_rate": round(rate, 4),
+                    "rows_quarantined": int(worst["rows_quarantined"]),
+                    "rows_in": int(worst["rows_in"]), "batches_considered": len(b)})
+
+
+def check_batch_volume(spark, lake, source, file: str | None = None, history: int = 8,
+                       min_history: int = 4, warn=(0.6, 1.8), error=(0.4, 2.5)) -> Outcome:
+    name = f"{source}_batch_volume"
+    b = _batches(spark, lake, source)
+    if b.empty or (file and b[b["file"] == file].empty):
+        return Outcome(name, True, "WARN", {"note": "no batch to evaluate"})
+    target = b[b["file"] == file].iloc[-1] if file else b.iloc[-1]
+    prior = b[(b["ingested_at"] < target["ingested_at"])
+              & ~b["file"].str.contains("history")].tail(history)
+    if len(prior) < min_history:
+        return Outcome(name, True, "WARN", {"note": "insufficient history",
+                                            "prior_batches": len(prior)})
+    median = float(prior["rows_in"].astype(float).median())
+    ratio = float(target["rows_in"]) / median if median else 0.0
+    sev = "ERROR" if ratio < error[0] or ratio > error[1] else "WARN"
+    return Outcome(name, warn[0] <= ratio <= warn[1], sev,
+                   {"file": str(target["file"]), "rows_in": int(target["rows_in"]),
+                    "median_prior_rows": median, "ratio": round(ratio, 2),
+                    "prior_batches": len(prior)})
 
 def check_freshness(spark, lake, source, now: datetime | None = None) -> Outcome:
     limit = load_contract(source).freshness_hours

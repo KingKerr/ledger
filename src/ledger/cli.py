@@ -11,9 +11,11 @@ from ledger.spark import data_dir, get_spark
 from ledger.gold import build_gold
 from ledger.bronze import purge_batch
 from ledger.quality import run_all
+from ledger.chaos import SCENARIOS, build_baseline, run_scenario, write_report
 
 app = typer.Typer(help="Ledger CLI", no_args_is_help=True)
-
+chaos_app = typer.Typer(help="Failure-injection harness", no_args_is_help=True)
+app.add_typer(chaos_app, name="chaos")
 
 def _root() -> Path:
     return Path(data_dir())
@@ -125,6 +127,41 @@ def metric(name: str, basis: str = "latest", dept: str = "ALL", last: int = 6):
              .select("month_end", "metric_version", "value").toPandas())
     wide = pdf.pivot(index="month_end", columns="metric_version", values="value").sort_index()
     typer.echo(wide.tail(last).round(4).to_string())
+
+def _croot() -> Path:
+    return _root() / "chaos"
+
+
+@chaos_app.command("baseline")
+def chaos_baseline(seed: int = 11):
+    """Build the chaos world: pre-delivery lake, clean delivery files, and reference lake."""
+    _echo(build_baseline(_croot(), seed=seed))
+
+
+@chaos_app.command("list")
+def chaos_list():
+    for s in SCENARIOS.values():
+        typer.echo(f"{s.name:24} {s.kind:12} expected={s.expected:16} {s.description}")
+
+
+@chaos_app.command("run")
+def chaos_run(scenario: str = "all",
+              volume: bool = typer.Option(True, "--volume/--no-volume")):
+    """Run scenarios and write the scorecard under docs/."""
+    spark = get_spark()
+    chosen = list(SCENARIOS.values()) if scenario == "all" else [SCENARIOS[scenario]]
+    store = _croot() / f"results_{'volume' if volume else 'no_volume'}.json"
+    results = json.loads(store.read_text()) if store.exists() else {}
+    for sc in chosen:
+        r = run_scenario(spark, _croot(), sc, volume=volume)
+        results[sc.name] = r
+        store.write_text(json.dumps(results, indent=2, default=str))
+        typer.echo(f"{sc.name:24} expected={r['expected']:15} actual={r['actual']:15} "
+                   f"match={r['matches']} recovery_s={r['recovery_seconds']} "
+                   f"detected_by={r['detected_by']}")
+    docs = Path(__file__).resolve().parents[2] / "docs"
+    name = "chaos_scorecard.md" if volume else "chaos_scorecard_no_volume.md"
+    write_report(results, docs / name, volume)
 
 
 @app.command()

@@ -26,6 +26,7 @@ for _asset, _src in ((bronze_hris, "hris"), (bronze_comp, "comp"), (bronze_ats, 
         _check(_asset, "quarantine_rate",
                lambda sp, lk, s=_src: q.check_quarantine_rate(sp, lk, s), blocking=True),
         _check(_asset, "freshness", lambda sp, lk, s=_src: q.check_freshness(sp, lk, s)),
+        _check(_asset, "batch_volume", lambda sp, lk, s=_src: q.check_batch_volume(sp, lk, s)),
     ]
 
 all_checks += [
