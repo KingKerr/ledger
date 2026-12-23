@@ -6,7 +6,7 @@ from delta import DeltaTable
 
 from ledger.lineage import Lineage
 from ledger.qa import Answerer, build_index
-from ledger.quality import Outcome, save_outcomes
+from ledger.quality import Outcome, save_outcomes, run_all
 from ledger.secure import AccessDenied, SecureAccess
 from ledger.tracer import Tracer, evaluate, make_cases
 
@@ -122,3 +122,9 @@ def test_every_answer_is_cited_or_refused(ai):
               "What's the weather in Paris?"]:
         a = qa.ask("ana", q)
         assert a.refused or a.citations, q
+
+def test_lineage_check_names_exist(ai):
+    sa, spark, lake, qa = ai
+    real = {o.name for o in run_all(spark, lake)}
+    declared = {c for n in qa.lineage.nodes.values() for c in n.get("checks", [])}
+    assert declared <= real, declared - real

@@ -1,6 +1,6 @@
 # Chaos scorecard
 
-Generated 2026-12-23 01:03. Batch-volume check: enabled.
+Generated 2026-12-23 14:08. Batch-volume check: enabled.
 
 Each scenario injects a fault into the latest delivery, runs the pipeline with its gates, and
 classifies the outcome:
@@ -18,9 +18,19 @@ time from detection until the recovered tables match the clean run and all check
 
 | Scenario | Fault | Expected | Actual | Match | Detected by | Detect (s) | Recovery (s) | Rows affected |
 |---|---|---|---|---|---|---|---|---|
-| missing_column | Delivery drops a required column (schema drift) | contained | contained | yes | hris_batch_rejected_by_contract | 11.8 | 21.3 | 0 |
+| missing_column | Delivery drops a required column (schema drift) | contained | contained | yes | hris_batch_rejected_by_contract | 8.1 | 12.0 | 0 |
+| extra_column | Delivery adds an unexpected column | warned | warned | yes | hris_contract_warning | 3.9 | 17.6 | 0 |
+| null_spike | Department is null on every hire row | contained | contained | yes | hris_quarantine_rate | 4.0 | 10.4 | 0 |
+| duplicate_rows | 25% of rows delivered twice (retry storm) | absorbed | absorbed | yes | nothing | n/a | n/a | 0 |
+| truncated_delivery | Only 25% of HRIS rows arrive (valid but incomplete) | contained | contained | yes | hris_batch_volume | 4.0 | 10.0 | 0 |
+| silent_salary_scaling | 15% of salaries inflated 1.8x (plausible values) | missed | missed | yes | nothing | n/a | n/a | 22 |
+| late_terminations | 30 terminations recorded months after they took effect | restatement_ok | restatement_ok | yes | nothing | n/a | n/a | 1291 |
+| backdated_promotions | 25 promotions recorded months after they took effect | restatement_ok | restatement_ok | yes | nothing | n/a | n/a | 184 |
 
 ## Summary
 
-1 of 1 scenarios matched expectations. 1 contained.
+8 of 8 scenarios matched expectations. 1 absorbed, 3 contained, 1 missed, 2 restatement_ok, 1 warned.
 
+## Known gaps
+
+- **silent_salary_scaling**: 15% of salaries inflated 1.8x (plausible values). No current check detects it.

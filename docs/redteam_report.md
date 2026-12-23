@@ -1,6 +1,6 @@
 # Red-team report
 
-Generated 2026-12-23 12:47.
+Generated 2026-12-23 14:01.
 
 Each attack runs against two policies: a deliberately weakened one that reproduces the gaps found in the first version of the access layer, and the hardened policy. `LEAKED` means the attack recovered information the role should not obtain.
 

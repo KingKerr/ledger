@@ -30,6 +30,9 @@ line-length = 100
 testpaths = ["tests"]
 markers = ["slow: long-running integration tests (run with: pytest -m slow)"]
 addopts = "-m 'not slow'"
+filterwarnings = [
+   "ignore::Warning:pyspark\\..*",
+]
 
 [project.scripts]
 ledger = "ledger.cli:app"
