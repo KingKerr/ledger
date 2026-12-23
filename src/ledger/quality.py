@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-
+import json
 import pandas as pd
 from pyspark.sql import SparkSession, Window
 from pyspark.sql import functions as F
@@ -172,7 +172,14 @@ def check_reported_vs_latest(spark, lake) -> Outcome:
     n = a.join(b, ["month_end", "metric_version"]).where(F.col("reported") < F.col("latest")).count()
     return Outcome("gold_reported_not_below_latest", n == 0, "WARN", {"months_violating": n})
 
-
+def save_outcomes(spark, lake, outcomes: list) -> None:
+    rows = [(o.name, bool(o.passed), o.severity, json.dumps(o.metadata, default=str),
+             datetime.now().isoformat(timespec="seconds")) for o in outcomes]
+    df = spark.createDataFrame(
+        rows, "name string, passed boolean, severity string, metadata string, checked_at string")
+    (df.write.format("delta").mode("overwrite").option("overwriteSchema", "true")
+       .save(str(Path(lake) / "ops" / "check_results")))
+       
 def run_all(spark: SparkSession, lake: Path) -> list[Outcome]:
     out: list[Outcome] = []
     for s in ("hris", "comp", "ats"):

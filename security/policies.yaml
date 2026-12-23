@@ -9,6 +9,7 @@ users:
   nodept: {role: hrbp}
   rex: {role: recruiter}
   ana: {role: analyst}
+  tracer: {role: steward}
 
 roles:
   admin:
@@ -28,6 +29,12 @@ roles:
         rows: all
         suppress: false
         columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, numerator: clear, denominator: clear, suppressed: clear}
+      metric_definitions:
+        rows: all
+        columns: {metric: clear, version: clear, is_current: clear, description: clear, params: clear}
+      check_results:
+        rows: all
+        columns: {name: clear, passed: clear, severity: clear, metadata: clear, checked_at: clear}
 
   hrbp:
     max_rows: 2000
@@ -45,6 +52,12 @@ roles:
         suppress: true
         dept_slices: current_only
         columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}
+      metric_definitions:
+        rows: all
+        columns: {metric: clear, version: clear, is_current: clear, description: clear, params: clear}
+      check_results:
+        rows: all
+        columns: {name: clear, passed: clear, severity: clear, metadata: clear, checked_at: clear}
 
   recruiter:
     max_rows: 2000
@@ -58,6 +71,12 @@ roles:
         suppress: true
         dept_slices: current_only
         columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}
+      metric_definitions:
+        rows: all
+        columns: {metric: clear, version: clear, is_current: clear, description: clear, params: clear}
+      check_results:
+        rows: all
+        columns: {name: clear, passed: clear, severity: clear, metadata: clear, checked_at: clear}
 
   analyst:
     max_rows: 1000
@@ -76,3 +95,31 @@ roles:
         suppress: true
         dept_slices: current_only
         columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}
+      metric_definitions:
+        rows: all
+        columns: {metric: clear, version: clear, is_current: clear, description: clear, params: clear}
+      check_results:
+        rows: all
+        columns: {name: clear, passed: clear, severity: clear, metadata: clear, checked_at: clear}
+  
+  steward:
+    max_rows: 5000
+    time_travel: true
+    daily_row_budget: 50000
+    datasets:
+      metrics:
+        rows: all
+        suppress: false
+        columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, numerator: clear, denominator: clear, suppressed: clear}
+      metric_definitions:
+        rows: all
+        columns: {metric: clear, version: clear, is_current: clear, description: clear, params: clear}
+      event_audit:
+        rows: all
+        columns: {dept: clear, worker_type: clear, event_type: clear, n: clear}
+      ingest_log:
+        rows: all
+        columns: {source: clear, file: clear, status: clear, rows_in: clear, rows_quarantined: clear, warnings: clear, ingested_at: clear}
+      check_results:
+        rows: all
+        columns: {name: clear, passed: clear, severity: clear, metadata: clear, checked_at: clear}

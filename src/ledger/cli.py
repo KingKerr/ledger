@@ -10,10 +10,16 @@ from ledger.silver import build_silver, headcount_as_of, restatement
 from ledger.spark import data_dir, get_spark
 from ledger.gold import build_gold
 from ledger.bronze import purge_batch
-from ledger.quality import run_all
+from ledger.quality import run_all, save_outcomes
 from ledger.chaos import SCENARIOS, build_baseline, run_scenario, write_report
 from ledger.secure import AccessDenied, Principal, SecureAccess
 from ledger.redteam import run_redteam, write_report as write_redteam_report
+from ledger.lineage import Lineage
+from ledger.qa import Answerer, build_index
+from ledger.quality import save_outcomes
+from ledger.tracer import Claim, Tracer, evaluate, make_cases
+
+REPO = Path(__file__).resolve().parents[2]
 
 app = typer.Typer(help="Ledger CLI", no_args_is_help=True)
 chaos_app = typer.Typer(help="Failure-injection harness", no_args_is_help=True)
@@ -61,7 +67,9 @@ def ingest(source: str, month: Optional[list[str]] = typer.Option(None, "--month
 @app.command()
 def check():
     """Run every data-quality check. Exit code 1 if any ERROR-level check fails."""
-    outcomes = run_all(get_spark(), _root() / "lakehouse")
+    spark, lake = get_spark(), _root() / "lakehouse"
+    outcomes = run_all(spark, lake)
+    save_outcomes(spark, lake, outcomes)
     for o in outcomes:
         status = "PASS" if o.passed else o.severity
         typer.echo(f"{status:5} {o.name:40} {o.metadata}")
@@ -209,6 +217,51 @@ def redteam(mode: str = "both"):
         leaked = [n for n, x in r.items() if x.leaked]
         errors = [n for n, x in r.items() if x.error]
         typer.echo(f"{m:11} leaked={leaked} errors={errors}")
+
+@app.command()
+def trace(metric: str, month: str, a: float, b: float, dept: str = "ALL",
+          dept_b: Optional[str] = None, label_a: str = "Report A", label_b: str = "Report B"):
+    """Explain why two reported numbers disagree. Example: ledger trace headcount 2025-06-30 520 478"""
+    sa = SecureAccess(get_spark(), _root() / "lakehouse")
+    finding = Tracer(sa).investigate(Claim(metric, month, a, b, dept, dept_b, label_a, label_b))
+    typer.echo(finding.to_markdown())
+
+
+@app.command("trace-eval")
+def trace_eval():
+    """Score the tracer on seeded discrepancy cases built from the published metrics."""
+    sa = SecureAccess(get_spark(), _root() / "lakehouse")
+    res = evaluate(Tracer(sa), make_cases(sa))
+    typer.echo(res.to_string(index=False))
+    acc = res["correct"].mean()
+    typer.echo(f"\naccuracy: {acc:.0%} ({int(res['correct'].sum())}/{len(res)})")
+    lines = ["# Tracer evaluation", "", f"Accuracy: {acc:.0%} on {len(res)} seeded cases.", "",
+             "| Case | Expected | Actual | Correct | Confidence |", "|---|---|---|---|---|"]
+    lines += [f"| {r.case} | {r.expected} | {r.actual} | {r.correct} | {r.confidence:.0%} |"
+              for r in res.itertuples()]
+    (REPO / "docs" / "tracer_eval.md").write_text("\n".join(lines) + "\n")
+
+
+@app.command()
+def ask(user: str, question: str):
+    """Ask a grounded question as USER. Example: ledger ask ana "What feeds gold.metrics_monthly?" """
+    sa = SecureAccess(get_spark(), _root() / "lakehouse")
+    qa = Answerer(sa, build_index(REPO), Lineage.load(REPO / "docs_ai" / "lineage.yaml"))
+    ans = qa.ask(user, question)
+    typer.echo(ans.text)
+    typer.echo(f"\nsources: {', '.join(ans.citations) or 'none'}"
+               + (f"  [refused: {ans.reason}]" if ans.refused else ""))
+
+
+@app.command()
+def lineage(node: str, down: bool = False):
+    """Show upstream (default) or downstream lineage for a node, such as bronze.hris."""
+    lin = Lineage.load(REPO / "docs_ai" / "lineage.yaml")
+    if node not in lin.nodes:
+        typer.echo(f"Unknown node. Known: {', '.join(sorted(lin.nodes))}")
+        raise typer.Exit(2)
+    for e in (lin.edges_down(node) if down else lin.edges_up(node)):
+        typer.echo(f"{e['from']} -> {e['to']}: {e['how']}")
 
 @app.command()
 def version():

@@ -60,9 +60,40 @@ def _candidates(spark, lake, valid, known) -> DataFrame:
 def _metrics(spark, lake, valid, known) -> DataFrame:
     return _read(spark, lake, "gold", "metrics_monthly")
 
+def _metric_definitions(spark, lake, valid, known) -> DataFrame:
+    return _read(spark, lake, "gold", "metric_definitions")
+
+
+def _check_results(spark, lake, valid, known) -> DataFrame:
+    return _read(spark, lake, "ops", "check_results")
+
+
+def _ingest_log(spark, lake, valid, known) -> DataFrame:
+    return _read(spark, lake, "ops", "ingest_log").select(
+        "source", "file", "status", "rows_in", "rows_quarantined", "warnings", "ingested_at")
+
+
+def _event_audit(spark, lake, valid, known) -> DataFrame:
+    """Counts of events effective by `valid` but recorded more than 5 days after it."""
+    b = (_read(spark, lake, "bronze", "hris")
+         .select("emp_id", "event_type", F.to_date("effective_date").alias("eff"),
+                 F.to_date("recorded_date").alias("rec"), "dept", "worker_type"))
+    w = Window.partitionBy("emp_id", "event_type", "eff").orderBy("rec")
+    b = b.withColumn("_rn", F.row_number().over(w)).where("_rn = 1")
+    hires = b.where("event_type = 'HIRE'").select(
+        "emp_id", F.col("dept").alias("h_dept"), F.col("worker_type").alias("h_wt"))
+    m = F.lit(valid).cast("date")
+    late = b.where((F.col("eff") <= m) & (F.col("rec") > F.date_add(m, 5)))
+    return (late.join(hires, "emp_id", "left")
+            .groupBy(F.col("h_dept").alias("dept"), F.col("h_wt").alias("worker_type"),
+                     "event_type").agg(F.count("*").alias("n")))
+
 
 BUILDERS = {"employees": _employees, "compensation": _compensation,
-            "candidates": _candidates, "metrics": _metrics}
+            "candidates": _candidates, "metrics": _metrics,
+            "metric_definitions": _metric_definitions, "check_results": _check_results,
+            "ingest_log": _ingest_log, "event_audit": _event_audit}
+
 
 
 def validate_policy(pol: dict) -> None:

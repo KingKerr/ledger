@@ -1,0 +1,47 @@
+nodes:
+  source.hris: {kind: source, description: "Synthetic HRIS event feed with hires, promotions and terminations", aliases: [hris feed, hris source]}
+  source.comp: {kind: source, description: "Synthetic compensation event feed with hires, merit changes and corrections", aliases: [comp feed, comp source]}
+  source.ats: {kind: source, description: "Synthetic applicant tracking feed with applications and hires", aliases: [ats feed, ats source]}
+  source.metric_definitions: {kind: config, description: "Versioned metric definitions in metrics/metrics.yaml", aliases: [metrics yaml, metric definitions file]}
+  bronze.hris: {kind: table, path: bronze/hris, description: "Raw HRIS rows as strings with batch id, source file and ingest time", produced_by: ledger.bronze.ingest_file, checks: [hris_quarantine_rate, hris_freshness, hris_batch_volume], aliases: [bronze hris, raw hris]}
+  bronze.comp: {kind: table, path: bronze/comp, description: "Raw compensation rows with batch metadata", produced_by: ledger.bronze.ingest_file, checks: [comp_quarantine_rate, comp_freshness, comp_batch_volume], aliases: [bronze comp, raw comp]}
+  bronze.ats: {kind: table, path: bronze/ats, description: "Raw applicant rows with batch metadata", produced_by: ledger.bronze.ingest_file, checks: [ats_quarantine_rate, ats_freshness, ats_batch_volume], aliases: [bronze ats, raw ats]}
+  quarantine.hris: {kind: table, path: quarantine/hris, description: "HRIS rows that failed the data contract, with reasons", produced_by: ledger.bronze.ingest_file, aliases: [hris quarantine]}
+  quarantine.comp: {kind: table, path: quarantine/comp, description: "Compensation rows that failed the data contract, with reasons", produced_by: ledger.bronze.ingest_file, aliases: [comp quarantine]}
+  quarantine.ats: {kind: table, path: quarantine/ats, description: "Applicant rows that failed the data contract, with reasons", produced_by: ledger.bronze.ingest_file, aliases: [ats quarantine]}
+  ops.ingest_log: {kind: table, path: ops/ingest_log, description: "One row per ingest attempt with status and row counts", produced_by: ledger.bronze.ingest_file, aliases: [ingest log]}
+  ops.check_results: {kind: table, path: ops/check_results, optional: true, description: "Latest data-quality check outcomes saved by ledger check", produced_by: ledger.quality.save_outcomes, aliases: [check results]}
+  silver.employment_history: {kind: table, path: silver/employment_history, description: "Bitemporal employment history with valid and recorded intervals", produced_by: ledger.silver.build_employment_history, checks: [unique_keys, interval_integrity, headcount_reconciles_to_source], aliases: [employment history, silver employment]}
+  silver.comp_history: {kind: table, path: silver/comp_history, description: "Bitemporal compensation history with corrections applied", produced_by: ledger.silver.build_comp_history, checks: [unique_keys, interval_integrity, employees_exist], aliases: [comp history, silver comp]}
+  silver.rejects_comp: {kind: table, path: silver/rejects_comp, description: "Compensation events rejected as orphans or unresolved corrections", produced_by: ledger.silver.build_comp_history, aliases: [comp rejects]}
+  gold.metrics_monthly: {kind: table, path: gold/metrics_monthly, description: "Monthly metrics by version, knowledge basis and department", produced_by: ledger.gold.build_gold, checks: [dept_slices_sum_to_total, attrition_in_bounds, reported_not_below_latest], aliases: [metrics table, gold metrics, metrics monthly, gold layer]}
+  gold.metric_definitions: {kind: table, path: gold/metric_definitions, description: "Metric definition versions and parameters", produced_by: ledger.gold.build_gold, aliases: [metric definitions]}
+  metric.headcount: {kind: metric, description: "Active workers at month end", aliases: [headcount]}
+  metric.attrition_rate: {kind: metric, description: "Employee terminations in month relative to headcount", aliases: [attrition, attrition rate]}
+  metric.time_to_hire_days: {kind: metric, description: "Mean days from application to offer or start", aliases: [time to hire, time-to-hire]}
+
+edges:
+  - {from: source.hris, to: bronze.hris, how: "Contract validation against contracts/hris.yaml"}
+  - {from: source.comp, to: bronze.comp, how: "Contract validation against contracts/comp.yaml"}
+  - {from: source.ats, to: bronze.ats, how: "Contract validation against contracts/ats.yaml"}
+  - {from: source.hris, to: quarantine.hris, how: "Rows failing the contract are quarantined"}
+  - {from: source.comp, to: quarantine.comp, how: "Rows failing the contract are quarantined"}
+  - {from: source.ats, to: quarantine.ats, how: "Rows failing the contract are quarantined"}
+  - {from: source.hris, to: ops.ingest_log, how: "Every batch attempt is logged"}
+  - {from: source.comp, to: ops.ingest_log, how: "Every batch attempt is logged"}
+  - {from: source.ats, to: ops.ingest_log, how: "Every batch attempt is logged"}
+  - {from: bronze.hris, to: silver.employment_history, how: "Deduplicate on employee, event type and effective date, then build bitemporal history"}
+  - {from: bronze.comp, to: silver.comp_history, how: "Deduplicate, apply corrections, reject orphans, build bitemporal history"}
+  - {from: bronze.hris, to: silver.comp_history, how: "Hire events define which employees exist for the orphan check"}
+  - {from: bronze.comp, to: silver.rejects_comp, how: "Orphan events and corrections with missing targets"}
+  - {from: silver.employment_history, to: metric.headcount, how: "Count active workers at month end per definition version"}
+  - {from: silver.employment_history, to: metric.attrition_rate, how: "Terminations in the month divided by headcount per definition version"}
+  - {from: bronze.ats, to: metric.time_to_hire_days, how: "Hired applications"}
+  - {from: bronze.hris, to: metric.time_to_hire_days, how: "Start dates from hire events"}
+  - {from: metric.headcount, to: gold.metrics_monthly, how: "Published by month, version, basis and department"}
+  - {from: metric.attrition_rate, to: gold.metrics_monthly, how: "Published by month, version, basis and department"}
+  - {from: metric.time_to_hire_days, to: gold.metrics_monthly, how: "Published by month and version"}
+  - {from: source.metric_definitions, to: gold.metric_definitions, how: "Loaded from metrics/metrics.yaml"}
+  - {from: source.metric_definitions, to: metric.headcount, how: "Parameters per version"}
+  - {from: source.metric_definitions, to: metric.attrition_rate, how: "Parameters per version"}
+  - {from: source.metric_definitions, to: metric.time_to_hire_days, how: "Parameters per version"}
