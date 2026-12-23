@@ -1,0 +1,60 @@
+k_threshold: 5
+
+roles:
+  admin:
+    max_rows: 100000
+    datasets:
+      employees:
+        rows: all
+        columns: {emp_id: clear, full_name: clear, dept: clear, level: clear, worker_type: clear, country: clear, status: clear}
+      compensation:
+        rows: all
+        columns: {emp_id: clear, dept: clear, level: clear, worker_type: clear, salary: clear}
+      candidates:
+        rows: all
+        columns: {app_id: clear, req_id: clear, candidate_name: clear, candidate_email: clear, applied_date: clear, status: clear, hired_emp_id: clear}
+      metrics:
+        rows: all
+        suppress: false
+        columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, numerator: clear, denominator: clear, suppressed: clear}
+
+  hrbp:
+    max_rows: 2000
+    datasets:
+      employees:
+        rows: dept_scope
+        columns: {emp_id: clear, full_name: clear, dept: clear, level: clear, worker_type: clear, country: clear, status: clear}
+      compensation:
+        rows: dept_scope
+        columns: {emp_id: clear, dept: clear, level: clear, worker_type: clear, salary: clear}
+      metrics:
+        rows: dept_scope_or_all
+        suppress: true
+        columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}
+
+  recruiter:
+    max_rows: 2000
+    datasets:
+      candidates:
+        rows: all
+        columns: {app_id: clear, req_id: clear, candidate_name: clear, candidate_email: clear, applied_date: clear, status: clear, hired_emp_id: hash}
+      metrics:
+        rows: all
+        suppress: true
+        columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}
+
+  analyst:
+    max_rows: 1000
+    datasets:
+      employees:
+        rows: all
+        k_anonymize: [dept, level]
+        columns: {emp_id: hash, dept: clear, level: clear, worker_type: clear, country: clear, status: clear}
+      compensation:
+        rows: all
+        k_anonymize: [dept, level]
+        columns: {emp_id: hash, dept: clear, level: clear, salary: band}
+      metrics:
+        rows: all
+        suppress: true
+        columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}

@@ -12,10 +12,14 @@ from ledger.gold import build_gold
 from ledger.bronze import purge_batch
 from ledger.quality import run_all
 from ledger.chaos import SCENARIOS, build_baseline, run_scenario, write_report
+from ledger.secure import AccessDenied, Principal, SecureAccess
 
 app = typer.Typer(help="Ledger CLI", no_args_is_help=True)
 chaos_app = typer.Typer(help="Failure-injection harness", no_args_is_help=True)
 app.add_typer(chaos_app, name="chaos")
+
+secure_app = typer.Typer(help="Governed data access", no_args_is_help=True)
+app.add_typer(secure_app, name="secure")
 
 def _root() -> Path:
     return Path(data_dir())
@@ -163,6 +167,37 @@ def chaos_run(scenario: str = "all",
     name = "chaos_scorecard.md" if volume else "chaos_scorecard_no_volume.md"
     write_report(results, docs / name, volume)
 
+@secure_app.command("query")
+def secure_query(user: str, role: str, dataset: str, depts: str = "",
+                 where: Optional[list[str]] = typer.Option(None, "--where"),
+                 limit: int = 10, valid: str = "2026-11-30", known: str = "9999-12-30"):
+    """Read a dataset as USER with ROLE. Example: --where dept=Sales --where metric=headcount"""
+    sa = SecureAccess(get_spark(), _root() / "lakehouse")
+    p = Principal(user, role, tuple(d for d in depts.split(",") if d))
+    filters = dict(w.split("=", 1) for w in (where or []))
+    try:
+        df = sa.read(p, dataset, valid, known, filters, limit, purpose="cli")
+    except AccessDenied as e:
+        typer.echo(f"DENIED: {e}")
+        raise typer.Exit(2)
+    typer.echo(df.to_string(index=False))
+
+
+@secure_app.command("audit")
+def secure_audit(last: int = 15):
+    """Show the most recent audit entries."""
+    df = get_spark().read.format("delta").load(str(_root() / "lakehouse/ops/audit_log"))
+    (df.orderBy(F.col("seq").desc())
+       .select("seq", "ts", "user", "role", "dataset", "outcome", "rows_returned")
+       .show(last, truncate=False))
+
+
+@secure_app.command("verify-audit")
+def secure_verify_audit():
+    res = SecureAccess(get_spark(), _root() / "lakehouse").verify_audit()
+    _echo(res)
+    if not res["ok"]:
+        raise typer.Exit(1)
 
 @app.command()
 def version():

@@ -40,7 +40,7 @@ flowchart LR
 | Gold | Versioned metric definitions (headcount, attrition, time-to-hire) | Built |
 | Quality and recovery | Dagster asset checks, backfills, failure runbook | Built |
 | Chaos harness | Failure injectors and a caught-vs-missed scorecard | Built |
-| Security | Roles, column masking, row filters, audit log, red-team suite | Planned |
+| Security | Roles, column masking, row filters, audit log, red-team suite | Built |
 | AI layer | Discrepancy tracer, lineage Q&A | Planned |
 
 ## Design principles
