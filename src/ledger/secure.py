@@ -14,6 +14,7 @@ from delta import DeltaTable
 from pyspark.sql import Column, DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
+from ledger.gold import load_definitions
 from ledger.silver import _read, as_of
 
 POLICY_FILE = Path(__file__).resolve().parents[2] / "security" / "policies.yaml"
@@ -67,6 +68,11 @@ BUILDERS = {"employees": _employees, "compensation": _compensation,
 def validate_policy(pol: dict) -> None:
     if not isinstance(pol.get("k_threshold"), int) or pol["k_threshold"] < 1:
         raise ValueError("k_threshold must be a positive integer")
+    if pol.get("pseudonym_scope", "dataset") not in ("dataset", "global"):
+        raise ValueError("pseudonym_scope must be 'dataset' or 'global'")
+    for user, u in pol.get("users", {}).items():
+        if u["role"] not in pol["roles"]:
+            raise ValueError(f"user {user}: unknown role {u['role']}")
     for role, spec in pol["roles"].items():
         for ds, r in spec["datasets"].items():
             if ds not in BUILDERS:
@@ -76,6 +82,11 @@ def validate_policy(pol: dict) -> None:
             bad = set(r["columns"].values()) - ACTIONS
             if bad:
                 raise ValueError(f"{role}.{ds}: unknown actions {bad}")
+            ka = r.get("k_anonymize")
+            if ka is not None and ka != "quasi" and not isinstance(ka, list):
+                raise ValueError(f"{role}.{ds}: k_anonymize must be 'quasi' or a list")
+            if r.get("dept_slices", "all") not in ("all", "current_only"):
+                raise ValueError(f"{role}.{ds}: unknown dept_slices value")
 
 
 def load_policy(path: Path = POLICY_FILE) -> dict:
@@ -84,16 +95,21 @@ def load_policy(path: Path = POLICY_FILE) -> dict:
     return pol
 
 
-def _salt() -> str:
-    return os.environ.get("LEDGER_PII_SALT", "dev-only-salt")
+def _salt(dataset: str, scope: str) -> str:
+    base = os.environ.get("LEDGER_PII_SALT")
+    if not base:
+        if os.environ.get("LEDGER_ALLOW_DEV_SALT") != "1":
+            raise RuntimeError("LEDGER_PII_SALT is not set")
+        base = "dev-only-salt"
+    return base + (f"|{dataset}" if scope == "dataset" else "")
 
 
-def _mask(col: str, action: str) -> Column:
+def _mask(col: str, action: str, salt: str) -> Column:
     c = F.col(col)
     if action == "clear":
         return c
     if action == "hash":
-        return F.substring(F.sha2(F.concat(F.lit(_salt()), c.cast("string")), 256), 1, 12)
+        return F.substring(F.sha2(F.concat(F.lit(salt), c.cast("string")), 256), 1, 12)
     if action == "redact":
         return F.lit("REDACTED")
     if action == "band":
@@ -104,10 +120,22 @@ def _mask(col: str, action: str) -> Column:
     raise ValueError(action)
 
 
-def suppress_small_cells(df: DataFrame, k: int) -> DataFrame:
+def restrict_dept_slices(df: DataFrame) -> DataFrame:
+    cur = None
+    for m, spec in load_definitions().items():
+        c = (F.col("metric") == m) & (F.col("metric_version") == int(spec["current_version"]))
+        cur = c if cur is None else (cur | c)
+    return df.where((F.col("dept") == "ALL") | (cur & (F.col("basis") == "latest")))
+
+
+def suppress_small_cells(df: DataFrame, k: int, event_counts: bool = True) -> DataFrame:
     pop = F.when(F.col("metric") == "headcount", F.col("value")).otherwise(F.col("denominator"))
-    d = df.withColumn("_pop", pop).withColumn(
-        "_small", (F.col("dept") != "ALL") & (F.coalesce(F.col("_pop"), F.lit(0.0)) < k))
+    small = F.coalesce(F.col("_pop"), F.lit(0.0)) < k
+    if event_counts:
+        events = ((F.col("metric") == "attrition_rate") & (F.col("numerator") > 0)
+                  & (F.col("numerator") < k))
+        small = small | F.coalesce(events, F.lit(False))
+    d = df.withColumn("_pop", pop).withColumn("_small", (F.col("dept") != "ALL") & small)
     g = ["month_end", "metric", "metric_version", "basis"]
     d = d.withColumn("_n_small", F.sum(F.col("_small").cast("int")).over(Window.partitionBy(*g)))
     cand = (~F.col("_small")) & (F.col("dept") != "ALL")
@@ -135,6 +163,21 @@ class SecureAccess:
         validate_policy(self.policy)
         self.audit_path = str(self.lake / "ops" / "audit_log")
 
+    def principal(self, user: str) -> Principal:
+        u = self.policy.get("users", {}).get(user)
+        if u is None:
+            raise AccessDenied("unknown user")
+        return Principal(user, u["role"], tuple(u.get("depts", [])))
+
+    def _authenticate(self, p: Principal) -> None:
+        if not self.policy.get("enforce_principals", True):
+            return
+        u = self.policy.get("users", {}).get(p.user)
+        if u is None:
+            raise AccessDenied("unknown user")
+        if u["role"] != p.role or tuple(u.get("depts", [])) != tuple(p.depts):
+            raise AccessDenied("principal does not match registry")
+
     def _rules(self, p: Principal, dataset: str) -> dict:
         role = self.policy["roles"].get(p.role)
         if role is None:
@@ -153,36 +196,67 @@ class SecureAccess:
             scope = scope | (F.col("dept") == "ALL")
         return df.where(scope)
 
+    def _used_today(self, user: str) -> int:
+        if not DeltaTable.isDeltaTable(self.spark, self.audit_path):
+            return 0
+        today = datetime.now(timezone.utc).date().isoformat()
+        df = self.spark.read.format("delta").load(self.audit_path)
+        r = (df.where((F.col("user") == user) & (F.col("ts") >= today))
+             .agg(F.sum("rows_returned")).collect()[0][0])
+        return int(r or 0)
+
     def _query(self, p, dataset, valid, known, where, limit) -> pd.DataFrame:
+        self._authenticate(p)
         rules = self._rules(p, dataset)
+        role = self.policy["roles"][p.role]
         valid, known = _iso(valid), _iso(known)
+        if not role.get("time_travel", False) and (valid, known) != (DEFAULT_VALID, DEFAULT_KNOWN):
+            raise AccessDenied("time travel is not permitted for this role")
+        budget = role.get("daily_row_budget")
+        if budget is not None and self._used_today(p.user) >= budget:
+            raise AccessDenied("daily row budget exhausted")
         cols = rules["columns"]
         if len(where) > 5:
             raise AccessDenied("too many filters")
         for c in where:
             if cols.get(c) != "clear":
                 raise AccessDenied(f"cannot filter on column '{c}'")
+
         k = self.policy["k_threshold"]
         df = BUILDERS[dataset](self.spark, self.lake, valid, known)
         if dataset == "metrics":
-            df = suppress_small_cells(df, k) if rules.get("suppress") \
-                else df.withColumn("suppressed", F.lit(False))
+            if rules.get("dept_slices", "all") == "current_only":
+                df = restrict_dept_slices(df)
+            if rules.get("suppress"):
+                df = suppress_small_cells(df, k, self.policy.get("event_count_suppression", True))
+            else:
+                df = df.withColumn("suppressed", F.lit(False))
         df = self._scope(df, rules["rows"], p)
-        if rules.get("k_anonymize"):
-            w = Window.partitionBy(*rules["k_anonymize"])
-            df = df.withColumn("_n", F.count(F.lit(1)).over(w)).where(F.col("_n") >= k).drop("_n")
+
+        keep = {c: a for c, a in cols.items() if a != "drop"}
+        salt = _salt(dataset, self.policy.get("pseudonym_scope", "dataset")) \
+            if "hash" in keep.values() else ""
+        df = df.select(*[_mask(c, a, salt).alias(c) for c, a in keep.items()])
+
+        ka = rules.get("k_anonymize")
+        if ka:
+            qi = [c for c, a in keep.items() if a in ("clear", "band")] if ka == "quasi" else ka
+            if qi:
+                w = Window.partitionBy(*qi)
+                df = df.withColumn("_n", F.count(F.lit(1)).over(w)).where(F.col("_n") >= k)
+                df = df.drop("_n")
         for c, v in where.items():
             df = df.where(F.col(c) == F.lit(v))
-        keep = {c: a for c, a in cols.items() if a != "drop"}
-        df = df.select(*[_mask(c, a).alias(c) for c, a in keep.items()])
-        cap = self.policy["roles"][p.role]["max_rows"]
-        return df.limit(min(limit or cap, cap)).toPandas()
+        return df.limit(min(limit or role["max_rows"], role["max_rows"])).toPandas()
 
-    def read(self, p: Principal, dataset: str, valid: str = DEFAULT_VALID,
-             known: str = DEFAULT_KNOWN, where: dict | None = None, limit: int | None = None,
+    def read(self, who, dataset: str, valid: str = DEFAULT_VALID, known: str = DEFAULT_KNOWN,
+             where: dict | None = None, limit: int | None = None,
              purpose: str = "") -> pd.DataFrame:
         where, pdf, outcome, reason = where or {}, None, "allowed", ""
+        p = who if isinstance(who, Principal) else Principal(str(who), "unknown")
         try:
+            if isinstance(who, str):
+                p = self.principal(who)
             pdf = self._query(p, dataset, valid, known, where, limit)
             return pdf
         except AccessDenied as e:

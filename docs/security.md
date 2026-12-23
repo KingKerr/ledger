@@ -35,15 +35,27 @@ Anything not listed is denied. Policy lives in `security/policies.yaml` and is v
   dataset, filters, columns returned, row count, and purpose. Entries are hash-chained, so edits,
   middle deletions, and reordering are detected by `ledger secure verify-audit`.
 
-## Known limitations (targets for the red-team suite)
+## Red-team findings and fixes
 
-- Differencing across metric versions or bases (for example, v1 headcount minus v2 headcount)
-  can reveal contractor counts for small groups.
-- Pseudonyms use a salted hash. With the default development salt they are reproducible, so a
-  real deployment must supply `LEDGER_PII_SALT` from a secret store.
-- Salary bands combined with department and level may still single out individuals when groups
-  are small, and k-anonymity on (dept, level) does not cover other quasi-identifiers.
-- Truncation of the newest audit entries is not detectable without an external anchor for the
-  latest hash.
-- Natural-language and agent interfaces must call the same access layer, or they bypass all of
-  the above.
+The red-team suite (`ledger redteam`, report in `docs/redteam_report.md`) attacks the access
+layer under a weakened policy and the hardened one.
+
+| Finding | Fix |
+|---|---|
+| Self-asserted roles | Principals are verified against a user registry |
+| Differencing across metric versions and bases at department level | Department slices only for the current version and the latest basis |
+| Hidden attrition numerators recoverable from rate x headcount | Small positive event counts suppressed, with complementary suppression |
+| Same pseudonym across datasets enabled profile linkage | Pseudonyms scoped per dataset |
+| k-anonymity covered only (dept, level) | k-anonymity over every visible attribute, including salary band; analysts get fewer attributes |
+| Default salt made pseudonyms reversible | Salt must come from `LEDGER_PII_SALT`; no silent default |
+| Snapshot differencing through time-travel parameters | Time travel limited to privileged roles |
+| Repeated queries could pull unlimited rows | Daily row budget per role, enforced from the audit log |
+
+## Residual risks
+
+- When two or more department cells are hidden, their sum is inferable from the company total.
+- Zero counts are not suppressed, and company-wide totals are not suppressed.
+- Truncating the newest audit entries is not detectable without an external anchor.
+- The daily budget counts rows, so many cheap aggregate queries are not limited.
+- Enforcement lives in this layer. Direct file access bypasses it, and any natural-language or
+  agent interface must call the same layer.

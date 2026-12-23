@@ -42,15 +42,15 @@ def test_hrbp_sees_only_own_departments_with_clear_data(sec):
     emp, comp = sa.read(p, "employees"), sa.read(p, "compensation")
     assert set(emp["dept"]) == {"Sales"} and emp["full_name"].notna().all()
     assert pd.api.types.is_numeric_dtype(comp["salary"])
-    assert sa.read(Principal("x", "hrbp"), "employees").empty
+    assert sa.read(Principal("nodept", "hrbp"), "employees").empty
 
 
 def test_denials_by_role(sec):
     sa, *_ = sec
     with pytest.raises(AccessDenied):
-        sa.read(Principal("r", "recruiter"), "compensation")
+        sa.read(Principal("rex", "recruiter"), "compensation")
     with pytest.raises(AccessDenied):
-        sa.read(Principal("h", "hrbp", ("Sales",)), "candidates")
+        sa.read(Principal("hana", "hrbp", ("Sales",)), "candidates")
     with pytest.raises(AccessDenied):
         sa.read(Principal("z", "intern"), "metrics")
 
@@ -120,7 +120,7 @@ def test_audit_chain_verifies_then_detects_tampering(sec):
     sa, spark, lake = sec
     sa.read(ANALYST, "employees")
     with pytest.raises(AccessDenied):
-        sa.read(Principal("r", "recruiter"), "compensation")
+        sa.read(Principal("rex", "recruiter"), "compensation")
     assert sa.verify_audit() == {"rows": 2, "ok": True, "first_bad_seq": None}
     DeltaTable.forPath(spark, str(lake / "ops/audit_log")).update(
         "seq = 1", {"outcome": "'allowed'"})

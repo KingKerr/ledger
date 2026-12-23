@@ -1,8 +1,19 @@
 k_threshold: 5
+enforce_principals: true
+event_count_suppression: true
+pseudonym_scope: dataset
+
+users:
+  root: {role: admin}
+  hana: {role: hrbp, depts: [Sales]}
+  nodept: {role: hrbp}
+  rex: {role: recruiter}
+  ana: {role: analyst}
 
 roles:
   admin:
     max_rows: 100000
+    time_travel: true
     datasets:
       employees:
         rows: all
@@ -20,6 +31,8 @@ roles:
 
   hrbp:
     max_rows: 2000
+    time_travel: true
+    daily_row_budget: 20000
     datasets:
       employees:
         rows: dept_scope
@@ -30,10 +43,12 @@ roles:
       metrics:
         rows: dept_scope_or_all
         suppress: true
+        dept_slices: current_only
         columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}
 
   recruiter:
     max_rows: 2000
+    daily_row_budget: 5000
     datasets:
       candidates:
         rows: all
@@ -41,20 +56,23 @@ roles:
       metrics:
         rows: all
         suppress: true
+        dept_slices: current_only
         columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}
 
   analyst:
     max_rows: 1000
+    daily_row_budget: 1500
     datasets:
       employees:
         rows: all
-        k_anonymize: [dept, level]
-        columns: {emp_id: hash, dept: clear, level: clear, worker_type: clear, country: clear, status: clear}
+        k_anonymize: quasi
+        columns: {emp_id: hash, dept: clear, level: clear, status: clear}
       compensation:
         rows: all
-        k_anonymize: [dept, level]
+        k_anonymize: quasi
         columns: {emp_id: hash, dept: clear, level: clear, salary: band}
       metrics:
         rows: all
         suppress: true
+        dept_slices: current_only
         columns: {month_end: clear, metric: clear, metric_version: clear, basis: clear, dept: clear, value: clear, suppressed: clear}

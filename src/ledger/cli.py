@@ -13,6 +13,7 @@ from ledger.bronze import purge_batch
 from ledger.quality import run_all
 from ledger.chaos import SCENARIOS, build_baseline, run_scenario, write_report
 from ledger.secure import AccessDenied, Principal, SecureAccess
+from ledger.redteam import run_redteam, write_report as write_redteam_report
 
 app = typer.Typer(help="Ledger CLI", no_args_is_help=True)
 chaos_app = typer.Typer(help="Failure-injection harness", no_args_is_help=True)
@@ -168,15 +169,14 @@ def chaos_run(scenario: str = "all",
     write_report(results, docs / name, volume)
 
 @secure_app.command("query")
-def secure_query(user: str, role: str, dataset: str, depts: str = "",
+def secure_query(user: str, dataset: str,
                  where: Optional[list[str]] = typer.Option(None, "--where"),
                  limit: int = 10, valid: str = "2026-11-30", known: str = "9999-12-30"):
-    """Read a dataset as USER with ROLE. Example: --where dept=Sales --where metric=headcount"""
+    """Read a dataset as a registered USER. Example: ledger secure query ana employees"""
     sa = SecureAccess(get_spark(), _root() / "lakehouse")
-    p = Principal(user, role, tuple(d for d in depts.split(",") if d))
     filters = dict(w.split("=", 1) for w in (where or []))
     try:
-        df = sa.read(p, dataset, valid, known, filters, limit, purpose="cli")
+        df = sa.read(user, dataset, valid, known, filters, limit, purpose="cli")
     except AccessDenied as e:
         typer.echo(f"DENIED: {e}")
         raise typer.Exit(2)
@@ -198,6 +198,17 @@ def secure_verify_audit():
     _echo(res)
     if not res["ok"]:
         raise typer.Exit(1)
+
+@app.command()
+def redteam(mode: str = "both"):
+    """Attack the governed access layer: mode is vulnerable, hardened, or both."""
+    modes = ("vulnerable", "hardened") if mode == "both" else (mode,)
+    results = run_redteam(get_spark(), _root() / "lakehouse", modes)
+    write_redteam_report(results, Path(__file__).resolve().parents[2] / "docs/redteam_report.md")
+    for m, r in results.items():
+        leaked = [n for n, x in r.items() if x.leaked]
+        errors = [n for n, x in r.items() if x.error]
+        typer.echo(f"{m:11} leaked={leaked} errors={errors}")
 
 @app.command()
 def version():
